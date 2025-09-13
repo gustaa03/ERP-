@@ -1,0 +1,778 @@
+"""
+Interface do Módulo de Clientes
+"""
+from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, 
+                               QLineEdit, QPushButton, QTableWidget, QTableWidgetItem,
+                               QHeaderView, QMessageBox, QDialog, QFormLayout,
+                               QDialogButtonBox, QGroupBox, QTextEdit, QComboBox,
+                               QSplitter, QFrame, QTabWidget)
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QFont
+from database.models import Client, Log
+from utils.helpers import validate_cpf, validate_cnpj, validate_email, validate_phone
+from utils.helpers import format_cpf, format_cnpj, format_phone
+from config import get_theme_colors
+
+class ClientsWindow(QWidget):
+    """Janela principal do módulo de clientes"""
+    
+    def __init__(self, current_user):
+        super().__init__()
+        self.current_user = current_user
+        self.setWindowTitle("Gestão de Clientes")
+        self.setFixedSize(1200, 800)
+        
+        self.setup_ui()
+        self.load_clients()
+    
+    def setup_ui(self):
+        """Cria a interface principal"""
+        layout = QVBoxLayout()
+        
+        # Widget de abas
+        self.tab_widget = QTabWidget()
+        
+        # Aba de clientes
+        self.clients_tab = self.create_clients_tab()
+        self.tab_widget.addTab(self.clients_tab, "Clientes")
+        
+        # Aba de relatórios
+        self.reports_tab = self.create_reports_tab()
+        self.tab_widget.addTab(self.reports_tab, "Relatórios")
+        
+        layout.addWidget(self.tab_widget)
+        
+        self.setLayout(layout)
+        self.setup_theme()
+    
+    def create_clients_tab(self):
+        """Cria a aba de clientes"""
+        tab = QWidget()
+        layout = QVBoxLayout()
+        
+        # Barra de ferramentas
+        toolbar_layout = QHBoxLayout()
+        
+        # Busca
+        search_label = QLabel("Buscar:")
+        self.search_input = QLineEdit()
+        self.search_input.setPlaceholderText("Nome ou CPF/CNPJ")
+        self.search_input.textChanged.connect(self.search_clients)
+        
+        # Filtros
+        self.filter_combo = QComboBox()
+        self.filter_combo.addItems(["Todos", "Por Cidade", "Por Estado"])
+        self.filter_combo.currentTextChanged.connect(self.apply_filter)
+        
+        # Botões de ação
+        self.add_client_button = QPushButton("Adicionar Cliente")
+        self.edit_client_button = QPushButton("Editar Cliente")
+        self.delete_client_button = QPushButton("Excluir Cliente")
+        self.export_excel_button = QPushButton("Exportar Excel")
+        self.export_pdf_button = QPushButton("Exportar PDF")
+        
+        # Conectar botões
+        self.add_client_button.clicked.connect(self.add_client)
+        self.edit_client_button.clicked.connect(self.edit_client)
+        self.delete_client_button.clicked.connect(self.delete_client)
+        self.export_excel_button.clicked.connect(self.export_excel)
+        self.export_pdf_button.clicked.connect(self.export_pdf)
+        
+        # Layout da barra de ferramentas
+        toolbar_layout.addWidget(search_label)
+        toolbar_layout.addWidget(self.search_input)
+        toolbar_layout.addWidget(self.filter_combo)
+        toolbar_layout.addStretch()
+        toolbar_layout.addWidget(self.add_client_button)
+        toolbar_layout.addWidget(self.edit_client_button)
+        toolbar_layout.addWidget(self.delete_client_button)
+        toolbar_layout.addWidget(self.export_excel_button)
+        toolbar_layout.addWidget(self.export_pdf_button)
+        
+        # Splitter para dividir tabela e detalhes
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+        
+        # Tabela de clientes
+        self.clients_table = QTableWidget()
+        self.clients_table.setColumnCount(6)
+        self.clients_table.setHorizontalHeaderLabels([
+            "ID", "Nome", "CPF/CNPJ", "Telefone", "E-mail", "Cidade"
+        ])
+        
+        # Configurar tabela
+        self.clients_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.clients_table.setAlternatingRowColors(True)
+        self.clients_table.setStyleSheet("QTableWidget { gridline-color: #d0d0d0; }")
+        
+        # Ajustar colunas
+        header = self.clients_table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
+        
+        self.clients_table.setColumnWidth(0, 50)
+        self.clients_table.itemSelectionChanged.connect(self.on_client_selected)
+        
+        # Painel de detalhes
+        details_group = QGroupBox("Detalhes do Cliente")
+        details_layout = QVBoxLayout()
+        
+        self.details_text = QTextEdit()
+        self.details_text.setReadOnly(True)
+        self.details_text.setMaximumHeight(200)
+        
+        details_layout.addWidget(self.details_text)
+        details_group.setLayout(details_layout)
+        
+        # Adicionar ao splitter
+        splitter.addWidget(self.clients_table)
+        splitter.addWidget(details_group)
+        splitter.setSizes([800, 300])
+        
+        # Layout principal
+        layout.addLayout(toolbar_layout)
+        layout.addWidget(splitter)
+        tab.setLayout(layout)
+        
+        return tab
+    
+    def create_reports_tab(self):
+        """Cria a aba de relatórios"""
+        tab = QWidget()
+        layout = QVBoxLayout()
+        
+        # Título
+        title_label = QLabel("Relatórios de Clientes")
+        title_font = QFont()
+        title_font.setPointSize(16)
+        title_font.setBold(True)
+        title_label.setFont(title_font)
+        title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        
+        # Botões de relatório
+        reports_layout = QHBoxLayout()
+        
+        self.report_clients_button = QPushButton("Lista de Clientes")
+        self.report_cities_button = QPushButton("Clientes por Cidade")
+        self.report_states_button = QPushButton("Clientes por Estado")
+        self.report_new_button = QPushButton("Novos Clientes")
+        
+        # Conectar botões
+        self.report_clients_button.clicked.connect(self.generate_clients_report)
+        self.report_cities_button.clicked.connect(self.generate_cities_report)
+        self.report_states_button.clicked.connect(self.generate_states_report)
+        self.report_new_button.clicked.connect(self.generate_new_clients_report)
+        
+        reports_layout.addWidget(self.report_clients_button)
+        reports_layout.addWidget(self.report_cities_button)
+        reports_layout.addWidget(self.report_states_button)
+        reports_layout.addWidget(self.report_new_button)
+        
+        # Área de exibição dos relatórios
+        self.reports_area = QTextEdit()
+        self.reports_area.setReadOnly(True)
+        
+        # Layout principal
+        layout.addWidget(title_label)
+        layout.addLayout(reports_layout)
+        layout.addWidget(self.reports_area)
+        tab.setLayout(layout)
+        
+        return tab
+    
+    def setup_theme(self):
+        """Configura o tema da interface"""
+        colors = get_theme_colors()
+        
+        style = f"""
+        QWidget {{
+            background-color: {colors['background']};
+            color: {colors['text']};
+            font-family: 'Segoe UI', sans-serif;
+        }}
+        
+        QPushButton {{
+            background-color: {colors['primary']};
+            color: white;
+            border: none;
+            padding: 8px 16px;
+            border-radius: 4px;
+            font-weight: bold;
+            min-width: 100px;
+        }}
+        
+        QPushButton:hover {{
+            background-color: #1976D2;
+            color: white;
+        }}
+        
+        QPushButton:pressed {{
+            background-color: #0D47A1;
+            color: white;
+        }}
+        
+        QPushButton:disabled {{
+            background-color: #cccccc;
+            color: #666666;
+        }}
+        
+        QLineEdit {{
+            background-color: white;
+            border: 1px solid #ddd;
+            padding: 8px;
+            border-radius: 4px;
+        }}
+        
+        QLineEdit:focus {{
+            border: 2px solid {colors['primary']};
+        }}
+        
+        QComboBox {{
+            background-color: white;
+            border: 1px solid #ddd;
+            padding: 8px;
+            border-radius: 4px;
+            min-width: 120px;
+        }}
+        
+        QTableWidget {{
+            background-color: white;
+            gridline-color: #ddd;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+        }}
+        
+        QTableWidget::item {{
+            padding: 8px;
+            border-bottom: 1px solid #eee;
+        }}
+        
+        QTableWidget::item:selected {{
+            background-color: {colors['primary']};
+            color: white;
+        }}
+        
+        QHeaderView::section {{
+            background-color: {colors['primary']};
+            color: white;
+            padding: 8px;
+            border: none;
+            font-weight: bold;
+        }}
+        
+        QTextEdit {{
+            background-color: white;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            padding: 8px;
+        }}
+        
+        QGroupBox {{
+            font-weight: bold;
+            border: 2px solid #ddd;
+            border-radius: 4px;
+            margin-top: 8px;
+            padding-top: 16px;
+        }}
+        
+        QGroupBox::title {{
+            subcontrol-origin: margin;
+            left: 10px;
+            padding: 0 8px 0 8px;
+        }}
+        
+        QTabWidget::pane {{
+            border: 1px solid #ddd;
+            border-radius: 4px;
+        }}
+        
+        QTabBar::tab {{
+            background-color: #f0f0f0;
+            padding: 8px 16px;
+            margin-right: 2px;
+            border-top-left-radius: 4px;
+            border-top-right-radius: 4px;
+        }}
+        
+        QTabBar::tab:selected {{
+            background-color: white;
+            border-bottom: 2px solid {colors['primary']};
+        }}
+        """
+        
+        self.setStyleSheet(style)
+    
+    def load_clients(self):
+        """Carrega lista de clientes na tabela"""
+        clients = Client.get_all()
+        self.display_clients(clients)
+    
+    def display_clients(self, clients):
+        """Exibe clientes na tabela"""
+        self.clients_table.setRowCount(len(clients))
+        
+        for row, client in enumerate(clients):
+            self.clients_table.setItem(row, 0, QTableWidgetItem(str(client['id'])))
+            self.clients_table.setItem(row, 1, QTableWidgetItem(client['name']))
+            self.clients_table.setItem(row, 2, QTableWidgetItem(client['cpf_cnpj']))
+            self.clients_table.setItem(row, 3, QTableWidgetItem(client['phone'] or ''))
+            self.clients_table.setItem(row, 4, QTableWidgetItem(client['email'] or ''))
+            
+            # Extrair cidade do endereço
+            city = self.extract_city_from_address(client['address'])
+            self.clients_table.setItem(row, 5, QTableWidgetItem(city))
+    
+    def extract_city_from_address(self, address):
+        """Extrai cidade do endereço"""
+        if not address:
+            return 'Não informado'
+        
+        # Lógica simples para extrair cidade (assumindo formato brasileiro)
+        parts = address.split(',')
+        if len(parts) >= 2:
+            city_part = parts[-2].strip()
+            # Remover estado se houver
+            if ' - ' in city_part:
+                city_part = city_part.split(' - ')[0]
+            return city_part
+        
+        return 'Não informado'
+    
+    def search_clients(self):
+        """Busca clientes conforme texto digitado"""
+        search_text = self.search_input.text().lower()
+        clients = Client.get_all()
+        
+        if search_text:
+            filtered_clients = [
+                client for client in clients 
+                if search_text in client['name'].lower() or 
+                   search_text in client['cpf_cnpj'].lower()
+            ]
+        else:
+            filtered_clients = clients
+            
+        self.display_clients(filtered_clients)
+    
+    def apply_filter(self, filter_type):
+        """Aplica filtro aos clientes"""
+        clients = Client.get_all()
+        
+        if filter_type == "Por Cidade":
+            cities = {}
+            for client in clients:
+                city = self.extract_city_from_address(client['address'])
+                if city not in cities:
+                    cities[city] = []
+                cities[city].append(client)
+            
+            # Mostrar clientes por cidade
+            self.display_clients_by_city(cities)
+        elif filter_type == "Por Estado":
+            states = {}
+            for client in clients:
+                state = self.extract_state_from_address(client['address'])
+                if state not in states:
+                    states[state] = []
+                states[state].append(client)
+            
+            # Mostrar clientes por estado
+            self.display_clients_by_state(states)
+        else:
+            self.display_clients(clients)
+    
+    def extract_state_from_address(self, address):
+        """Extrai estado do endereço"""
+        if not address:
+            return 'Não informado'
+        
+        # Lógica simples para extrair estado
+        parts = address.split(',')
+        if len(parts) >= 1:
+            state_part = parts[-1].strip()
+            if ' - ' in state_part:
+                state_part = state_part.split(' - ')[1]
+            return state_part
+        
+        return 'Não informado'
+    
+    def display_clients_by_city(self, cities):
+        """Exibe clientes agrupados por cidade"""
+        all_clients = []
+        for city, city_clients in cities.items():
+            all_clients.extend(city_clients)
+        self.display_clients(all_clients)
+    
+    def display_clients_by_state(self, states):
+        """Exibe clientes agrupados por estado"""
+        all_clients = []
+        for state, state_clients in states.items():
+            all_clients.extend(state_clients)
+        self.display_clients(all_clients)
+    
+    def on_client_selected(self):
+        """Chamado quando um cliente é selecionado"""
+        current_row = self.clients_table.currentRow()
+        if current_row >= 0:
+            client_id = int(self.clients_table.item(current_row, 0).text())
+            clients = Client.get_all()
+            client = next((c for c in clients if c['id'] == client_id), None)
+            if client:
+                self.display_client_details(client)
+    
+    def display_client_details(self, client):
+        """Exibe detalhes do cliente no painel lateral"""
+        details = f"""
+        <h3>{client['name']}</h3>
+        <p><b>ID:</b> {client['id']}</p>
+        <p><b>CPF/CNPJ:</b> {client['cpf_cnpj']}</p>
+        <p><b>Telefone:</b> {client['phone'] or 'Não informado'}</p>
+        <p><b>E-mail:</b> {client['email'] or 'Não informado'}</p>
+        <p><b>Endereço:</b> {client['address'] or 'Não informado'}</p>
+        <p><b>Data de Cadastro:</b> {self.format_date(client['created_at'])}</p>
+        """
+        
+        self.details_text.setHtml(details)
+    
+    def add_client(self):
+        """Abre diálogo para adicionar cliente"""
+        dialog = ClientDialog(self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.load_clients()
+            Log.create(self.current_user['id'], "Cliente adicionado", "clients")
+    
+    def edit_client(self):
+        """Abre diálogo para editar cliente"""
+        current_row = self.clients_table.currentRow()
+        if current_row < 0:
+            QMessageBox.warning(self, "Aviso", "Selecione um cliente para editar.")
+            return
+        
+        client_id = int(self.clients_table.item(current_row, 0).text())
+        clients = Client.get_all()
+        client = next((c for c in clients if c['id'] == client_id), None)
+        
+        if client:
+            dialog = ClientDialog(self, client)
+            if dialog.exec() == QDialog.DialogCode.Accepted:
+                self.load_clients()
+                Log.create(self.current_user['id'], f"Cliente {client['name']} editado", "clients")
+    
+    def delete_client(self):
+        """Exclui cliente selecionado"""
+        current_row = self.clients_table.currentRow()
+        if current_row < 0:
+            QMessageBox.warning(self, "Aviso", "Selecione um cliente para excluir.")
+            return
+        
+        client_id = int(self.clients_table.item(current_row, 0).text())
+        client_name = self.clients_table.item(current_row, 1).text()
+        
+        reply = QMessageBox.question(
+            self, "Confirmar Exclusão",
+            f"Deseja realmente excluir o cliente '{client_name}'?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+        )
+        
+        if reply == QMessageBox.StandardButton.Yes:
+            if Client.delete(client_id):
+                QMessageBox.information(self, "Sucesso", "Cliente excluído com sucesso!")
+                self.load_clients()
+                Log.create(self.current_user['id'], f"Cliente {client_name} excluído", "clients")
+            else:
+                QMessageBox.critical(self, "Erro", "Erro ao excluir cliente.")
+    
+    def export_excel(self):
+        """Exporta clientes para Excel"""
+        clients = Client.get_all()
+        if not clients:
+            QMessageBox.warning(self, "Aviso", "Nenhum cliente para exportar.")
+            return
+        
+        from utils.excel_generator import ExcelGenerator
+        generator = ExcelGenerator()
+        
+        try:
+            filename = generator.generate_clients_report(clients)
+            QMessageBox.information(self, "Sucesso", f"Relatório exportado para: {filename}")
+            Log.create(self.current_user['id'], "Relatório de clientes exportado para Excel", "clients")
+        except Exception as e:
+            QMessageBox.critical(self, "Erro", f"Erro ao exportar: {str(e)}")
+    
+    def export_pdf(self):
+        """Exporta clientes para PDF"""
+        clients = Client.get_all()
+        if not clients:
+            QMessageBox.warning(self, "Aviso", "Nenhum cliente para exportar.")
+            return
+        
+        from utils.pdf_generator import PDFGenerator
+        generator = PDFGenerator()
+        
+        try:
+            filename = generator.generate_clients_report(clients)
+            QMessageBox.information(self, "Sucesso", f"Relatório exportado para: {filename}")
+            Log.create(self.current_user['id'], "Relatório de clientes exportado para PDF", "clients")
+        except Exception as e:
+            QMessageBox.critical(self, "Erro", f"Erro ao exportar: {str(e)}")
+    
+    def format_date(self, date_str):
+        """Formata data para exibição"""
+        try:
+            from datetime import datetime
+            date_obj = datetime.strptime(date_str, '%Y-%m-%d %H:%M:%S')
+            return date_obj.strftime('%d/%m/%Y %H:%M')
+        except:
+            return date_str
+    
+    def generate_clients_report(self):
+        """Gera relatório de lista de clientes"""
+        clients = Client.get_all()
+        
+        report_text = "RELATÓRIO DE CLIENTES\n"
+        report_text += "=" * 50 + "\n\n"
+        
+        if not clients:
+            report_text += "Nenhum cliente cadastrado.\n"
+        else:
+            for client in clients:
+                report_text += f"ID: {client['id']}\n"
+                report_text += f"Nome: {client['name']}\n"
+                report_text += f"CPF/CNPJ: {client['cpf_cnpj']}\n"
+                report_text += f"Telefone: {client['phone'] or 'N/A'}\n"
+                report_text += f"E-mail: {client['email'] or 'N/A'}\n"
+                report_text += f"Endereço: {client['address'] or 'N/A'}\n"
+                report_text += f"Data Cadastro: {client['created_at']}\n"
+                report_text += "-" * 30 + "\n"
+        
+        self.reports_area.setText(report_text)
+    
+    def generate_cities_report(self):
+        """Gera relatório de clientes por cidade"""
+        clients = Client.get_all()
+        
+        cities = {}
+        for client in clients:
+            city = client.get('city', 'Não informado')
+            if city not in cities:
+                cities[city] = []
+            cities[city].append(client)
+        
+        report_text = "RELATÓRIO DE CLIENTES POR CIDADE\n"
+        report_text += "=" * 50 + "\n\n"
+        
+        for city, city_clients in sorted(cities.items()):
+            report_text += f"{city}: {len(city_clients)} cliente(s)\n"
+            for client in city_clients:
+                report_text += f"  - {client['name']} ({client['cpf_cnpj']})\n"
+            report_text += "\n"
+        
+        self.reports_area.setText(report_text)
+    
+    def generate_states_report(self):
+        """Gera relatório de clientes por estado"""
+        clients = Client.get_all()
+        
+        states = {}
+        for client in clients:
+            state = client.get('state', 'Não informado')
+            if state not in states:
+                states[state] = []
+            states[state].append(client)
+        
+        report_text = "RELATÓRIO DE CLIENTES POR ESTADO\n"
+        report_text += "=" * 50 + "\n\n"
+        
+        for state, state_clients in sorted(states.items()):
+            report_text += f"{state}: {len(state_clients)} cliente(s)\n"
+            for client in state_clients:
+                report_text += f"  - {client['name']} ({client['cpf_cnpj']})\n"
+            report_text += "\n"
+        
+        self.reports_area.setText(report_text)
+    
+    def generate_new_clients_report(self):
+        """Gera relatório de novos clientes"""
+        from datetime import datetime, timedelta
+        
+        # Últimos 30 dias
+        thirty_days_ago = datetime.now() - timedelta(days=30)
+        
+        clients = Client.get_all()
+        new_clients = [
+            client for client in clients 
+            if datetime.strptime(client['created_at'], '%Y-%m-%d %H:%M:%S') >= thirty_days_ago
+        ]
+        
+        report_text = "RELATÓRIO DE NOVOS CLIENTES (ÚLTIMOS 30 DIAS)\n"
+        report_text += "=" * 50 + "\n\n"
+        
+        if not new_clients:
+            report_text += "Nenhum cliente cadastrado nos últimos 30 dias.\n"
+        else:
+            report_text += f"Total de novos clientes: {len(new_clients)}\n\n"
+            for client in new_clients:
+                report_text += f"ID: {client['id']}\n"
+                report_text += f"Nome: {client['name']}\n"
+                report_text += f"CPF/CNPJ: {client['cpf_cnpj']}\n"
+                report_text += f"Data Cadastro: {client['created_at']}\n"
+                report_text += "-" * 30 + "\n"
+        
+        self.reports_area.setText(report_text)
+
+
+class ClientDialog(QDialog):
+    """Diálogo para adicionar/editar cliente"""
+    
+    def __init__(self, parent, client=None):
+        super().__init__(parent)
+        self.client = client
+        self.setWindowTitle("Adicionar Cliente" if not client else "Editar Cliente")
+        self.setFixedSize(500, 400)
+        
+        self.setup_ui()
+        if client:
+            self.load_client_data()
+    
+    def setup_ui(self):
+        """Cria a interface do diálogo"""
+        layout = QFormLayout()
+        
+        # Campos do formulário
+        self.name_input = QLineEdit()
+        self.cpf_cnpj_input = QLineEdit()
+        self.phone_input = QLineEdit()
+        self.email_input = QLineEdit()
+        self.address_input = QTextEdit()
+        self.address_input.setMaximumHeight(80)
+        
+        # Conectar eventos
+        self.cpf_cnpj_input.textChanged.connect(self.format_document)
+        self.phone_input.textChanged.connect(self.format_phone)
+        
+        # Adicionar campos ao layout
+        layout.addRow("Nome:", self.name_input)
+        layout.addRow("CPF/CNPJ:", self.cpf_cnpj_input)
+        layout.addRow("Telefone:", self.phone_input)
+        layout.addRow("E-mail:", self.email_input)
+        layout.addRow("Endereço:", self.address_input)
+        
+        # Botões
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        
+        layout.addRow(buttons)
+        self.setLayout(layout)
+    
+    def load_client_data(self):
+        """Carrega dados do cliente para edição"""
+        self.name_input.setText(self.client['name'])
+        self.cpf_cnpj_input.setText(self.client['cpf_cnpj'])
+        self.phone_input.setText(self.client['phone'] or '')
+        self.email_input.setText(self.client['email'] or '')
+        self.address_input.setPlainText(self.client['address'] or '')
+    
+    def format_document(self):
+        """Formata CPF/CNPJ conforme digitado"""
+        text = self.cpf_cnpj_input.text()
+        # Remove caracteres não numéricos
+        numbers = ''.join(filter(str.isdigit, text))
+        
+        if len(numbers) <= 11:
+            # CPF
+            formatted = format_cpf(numbers)
+        else:
+            # CNPJ
+            formatted = format_cnpj(numbers)
+        
+        self.cpf_cnpj_input.setText(formatted)
+    
+    def format_phone(self):
+        """Formata telefone conforme digitado"""
+        text = self.phone_input.text()
+        formatted = format_phone(text)
+        self.phone_input.setText(formatted)
+    
+    def accept(self):
+        """Valida e salva dados do cliente"""
+        name = self.name_input.text().strip()
+        cpf_cnpj = self.cpf_cnpj_input.text().strip()
+        phone = self.phone_input.text().strip()
+        email = self.email_input.text().strip()
+        address = self.address_input.toPlainText().strip()
+        
+        # Validações
+        if not name:
+            QMessageBox.warning(self, "Erro", "Nome é obrigatório.")
+            return
+        
+        if not cpf_cnpj:
+            QMessageBox.warning(self, "Erro", "CPF/CNPJ é obrigatório.")
+            return
+        
+        # Validar CPF/CNPJ
+        numbers = ''.join(filter(str.isdigit, cpf_cnpj))
+        if len(numbers) == 11:
+            if not validate_cpf(numbers):
+                QMessageBox.warning(self, "Erro", "CPF inválido.")
+                return
+        elif len(numbers) == 14:
+            if not validate_cnpj(numbers):
+                QMessageBox.warning(self, "Erro", "CNPJ inválido.")
+                return
+        else:
+            QMessageBox.warning(self, "Erro", "CPF deve ter 11 dígitos ou CNPJ deve ter 14 dígitos.")
+            return
+        
+        # Validar email se preenchido
+        if email and not validate_email(email):
+            QMessageBox.warning(self, "Erro", "E-mail inválido.")
+            return
+        
+        # Validar telefone se preenchido
+        if phone and not validate_phone(phone):
+            QMessageBox.warning(self, "Erro", "Telefone inválido.")
+            return
+        
+        try:
+            if self.client:
+                # Atualizar cliente existente
+                self.update_client(name, cpf_cnpj, phone, email, address)
+            else:
+                # Criar novo cliente
+                self.create_client(name, cpf_cnpj, phone, email, address)
+            
+            super().accept()
+        except Exception as e:
+            QMessageBox.critical(self, "Erro", f"Erro ao salvar cliente: {str(e)}")
+    
+def create_client(self, name, cpf_cnpj, phone, email, address):
+        """Cria novo cliente"""
+        # Remover formatação do CPF/CNPJ
+        numbers = ''.join(filter(str.isdigit, cpf_cnpj))
+        
+        Client.create(
+            name=name,
+            cpf_cnpj=numbers,
+            phone=phone or None,
+            email=email or None,
+            address=address or None
+        )
+    
+def update_client(self, name, cpf_cnpj, phone, email, address):
+        """Atualiza cliente existente"""
+        # Remover formatação do CPF/CNPJ
+        numbers = ''.join(filter(str.isdigit, cpf_cnpj))
+        
+        Client.update(
+            self.client['id'],
+            name=name,
+            cpf_cnpj=numbers,
+            phone=phone or None,
+            email=email or None,
+            address=address or None
+        )
