@@ -145,6 +145,10 @@ class CustomTabBar(QTabBar):
         super().__init__(parent)
         self.setTabsClosable(True)
         self.setMovable(True)
+        
+        # Desabilitar seleção de texto
+        self.setElideMode(Qt.TextElideMode.ElideRight)
+        self.setUsesScrollButtons(True)
     
     def paintEvent(self, event):
         """Pintar o TabBar com botões de fechar customizados"""
@@ -179,6 +183,23 @@ class CustomTabBar(QTabBar):
                 
                 painter.drawLine(x1, y1, x2, y2)
                 painter.drawLine(x1, y2, x2, y1)
+    
+    def mousePressEvent(self, event):
+        """Interceptar eventos de mouse para evitar seleção de texto"""
+        # Verificar se o clique foi no texto da aba
+        if event.button() == Qt.LeftButton:
+            tab_index = self.tabAt(event.pos())
+            if tab_index >= 0:
+                # Se clicou no texto, apenas mudar a aba ativa
+                self.setCurrentIndex(tab_index)
+                return
+        
+        super().mousePressEvent(event)
+    
+    def mouseDoubleClickEvent(self, event):
+        """Interceptar duplo clique para evitar seleção de texto"""
+        # Desabilitar duplo clique que pode causar seleção
+        pass
 
 class MainWindow(QMainWindow):
     """Janela principal do Mini ERP"""

@@ -39,15 +39,16 @@ def verificar_git():
         return False
 
 def configurar_git():
-    """Configura o Git com informações do usuário"""
+    """Configura o Git com informações padrão"""
     print("\n⚙️ Configurando Git...")
     
-    nome = input("Digite seu nome completo: ").strip()
-    email = input("Digite seu email: ").strip()
+    # Usar configurações padrão para o repositório
+    nome = "MINI ERP System"
+    email = "mini-erp@system.local"
     
-    if not nome or not email:
-        print("❌ Nome e email são obrigatórios!")
-        return False
+    print(f"📝 Usando configurações padrão:")
+    print(f"   Nome: {nome}")
+    print(f"   Email: {email}")
     
     # Configurar nome
     if not executar_comando(f'git config --global user.name "{nome}"', "Configurando nome do usuário"):
